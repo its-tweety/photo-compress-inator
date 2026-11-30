@@ -3,6 +3,18 @@ import SwiftUI
 
 struct MediaBrowserView: View {
     @Bindable var viewModel: LibraryViewModel
+    let thumbnailService: any ThumbnailProviding
+    @Binding var isInspectorPresented: Bool
+
+    init(
+        viewModel: LibraryViewModel,
+        thumbnailService: any ThumbnailProviding = ThumbnailService(),
+        isInspectorPresented: Binding<Bool> = .constant(true)
+    ) {
+        self.viewModel = viewModel
+        self.thumbnailService = thumbnailService
+        self._isInspectorPresented = isInspectorPresented
+    }
 
     private var activeCategory: MediaCategory {
         viewModel.selectedCategory ?? .photos
@@ -10,6 +22,10 @@ struct MediaBrowserView: View {
 
     private var activeSummary: CategorySummary {
         viewModel.summary(for: activeCategory)
+    }
+
+    private var preheatIDs: [String] {
+        Array(viewModel.displayedAssets.prefix(35).map(\.id))
     }
 
     var body: some View {
@@ -28,6 +44,31 @@ struct MediaBrowserView: View {
                 Toggle("Nascondi esclusi", isOn: $viewModel.hideExcludedAssets)
                     .toggleStyle(.checkbox)
 
+                Menu("Selezione") {
+                    Button("Seleziona idonei visibili") {
+                        viewModel.checkAllVisibleEligible()
+                    }
+                    .disabled(viewModel.displayedAssets.allSatisfy(\.isExcludedInV1))
+
+                    Button("Deseleziona categoria") {
+                        viewModel.uncheckAllInCurrentCategory()
+                    }
+                    .disabled(viewModel.checkedCount(for: activeCategory) == 0)
+
+                    Divider()
+
+                    Button("Azzera tutte le spunte") {
+                        viewModel.clearAllChecked()
+                    }
+                    .disabled(viewModel.checkedAssetIDs.isEmpty)
+                }
+
+                Button("Rivedi selezione (\(viewModel.checkedAssetIDs.count))") {
+                    viewModel.openManualReview()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.checkedAssetIDs.isEmpty)
+
                 if viewModel.isScanning {
                     Button("Annulla") {
                         viewModel.cancelScan()
@@ -37,14 +78,50 @@ struct MediaBrowserView: View {
                         viewModel.startScan()
                     }
                 }
+
+                Button {
+                    isInspectorPresented.toggle()
+                } label: {
+                    Label("Inspector", systemImage: "sidebar.trailing")
+                }
+                .help(isInspectorPresented ? "Nascondi Inspector" : "Mostra Inspector")
             }
+        }
+        .task(id: preheatIDs) {
+            guard !preheatIDs.isEmpty else { return }
+            await thumbnailService.preheat(assetIDs: preheatIDs, quality: .tableRow)
         }
     }
 
     private var assetTable: some View {
         Table(viewModel.displayedAssets, selection: $viewModel.selectedAssetIDs, sortOrder: $viewModel.sortOrder) {
+            TableColumn("") { asset in
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { viewModel.isChecked(asset.id) },
+                        set: { viewModel.setChecked($0, for: asset) }
+                    )
+                )
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(asset.isExcludedInV1)
+                .help(asset.isExcludedInV1 ? "Escluso in v1 (Modificato o Slo-Mo)" : "Includi nella compressione")
+            }
+            .width(min: 28, ideal: 32, max: 36)
+
             TableColumn("Nome", value: \.filename) { asset in
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
+                    AssetThumbnailView(
+                        assetID: asset.id,
+                        category: asset.category,
+                        quality: .tableRow,
+                        thumbnailService: thumbnailService,
+                        contentMode: .fill
+                    )
+                    .frame(width: 34, height: 34)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+
                     Text(asset.filename)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -58,7 +135,7 @@ struct MediaBrowserView: View {
                     }
                 }
             }
-            .width(min: 180, ideal: 260)
+            .width(min: 210, ideal: 290)
 
             TableColumn("Dimensione", value: \.estimatedFileSize) { asset in
                 Text(formattedSize(for: asset))
