@@ -4,6 +4,7 @@ import SwiftUI
 struct ReviewSheetView: View {
     let session: ReviewSession
     let thumbnailService: any ThumbnailProviding
+    @Binding var photoConcurrency: Int
     let onConfirm: ([ScannedAsset], CompressionProfile) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -15,11 +16,13 @@ struct ReviewSheetView: View {
     init(
         session: ReviewSession,
         initialProfile: CompressionProfile,
+        photoConcurrency: Binding<Int> = .constant(AppSettings.defaultPhotoConcurrency),
         thumbnailService: any ThumbnailProviding,
         onConfirm: @escaping ([ScannedAsset], CompressionProfile) -> Void
     ) {
         self.session = session
         self.thumbnailService = thumbnailService
+        self._photoConcurrency = photoConcurrency
         self.onConfirm = onConfirm
         self._workingProfile = State(initialValue: initialProfile)
         self._includedIDs = State(initialValue: Set(session.candidates.map(\.id)))
@@ -37,6 +40,10 @@ struct ReviewSheetView: View {
         selectedAssets.filter { !$0.isLocallyAvailable }.count
     }
 
+    private var hasNonPhotoSelected: Bool {
+        selectedAssets.contains { $0.category != .photos }
+    }
+
     private var categoryBreakdownText: String {
         let counts = MediaCategory.allCases.compactMap { category -> String? in
             let count = selectedAssets.filter { $0.category == category }.count
@@ -49,6 +56,9 @@ struct ReviewSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerSection
+            if hasNonPhotoSelected {
+                milestone3Banner
+            }
             Divider()
             profileConfigurationSection
             Divider()
@@ -57,6 +67,19 @@ struct ReviewSheetView: View {
             Divider()
             footerSection
         }
+    }
+
+    private var milestone3Banner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle.fill")
+                .foregroundStyle(.orange)
+            Text("In questa versione (Milestone 3) vengono elaborate solo le Foto; Video e Live Photo selezionati verranno saltati senza modifiche.")
+                .font(.caption)
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.10))
     }
 
     // MARK: - Header
@@ -180,6 +203,17 @@ struct ReviewSheetView: View {
                         Stepper(value: $workingProfile.minimumSavingsPercent, in: 5...40, step: 5) {
                             Text("\(Int(workingProfile.minimumSavingsPercent))%")
                                 .monospacedDigit()
+                        }
+
+                        Text("Concorrenza Foto")
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Stepper(value: $photoConcurrency, in: AppSettings.photoConcurrencyRange) {
+                                Text("\(photoConcurrency)")
+                                    .monospacedDigit()
+                            }
+                            Text("Consigliato: 2 su Mac Intel")
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

@@ -11,6 +11,7 @@ enum ScanPhase: Equatable, Sendable {
 enum SidebarDestination: Hashable, Sendable {
     case category(MediaCategory)
     case autoSelection
+    case queue
 }
 
 struct AutoSelectionEvaluation: Sendable {
@@ -69,9 +70,8 @@ final class LibraryViewModel {
     /// Spunta persistente per compressione manuale (conservata tra categorie).
     private(set) var checkedAssetIDs: Set<ScannedAsset.ID> = []
 
-    // MARK: - Revisione pre-esecuzione (ponte verso Milestone 3)
+    // MARK: - Revisione pre-esecuzione
     var activeReviewSession: ReviewSession?
-    var lastConfirmedReviewNotice: String?
 
     // MARK: - Dati indicizzati per categoria e ID
     private var assetsByCategory: [MediaCategory: [ScannedAsset]] = [
@@ -348,13 +348,6 @@ final class LibraryViewModel {
         let evaluation = evaluateAutoSelection(rule: rule)
         guard !evaluation.candidates.isEmpty else { return }
         activeReviewSession = ReviewSession(source: .automatic(rule), candidates: evaluation.candidates)
-    }
-
-    func handleReviewConfirmed(assets: [ScannedAsset], profile: CompressionProfile) {
-        activeReviewSession = nil
-        let totalBytes = assets.reduce(Int64(0)) { $0 + $1.estimatedFileSize }
-        let formattedBytes = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
-        lastConfirmedReviewNotice = "\(assets.count.formatted()) elementi (\(formattedBytes)) confermati con profilo \"\(profile.preset.title)\". Pronto per la compressione — il motore sarà attivo dalla Milestone 3."
     }
 
     // MARK: - Aggregazione e filtro locale

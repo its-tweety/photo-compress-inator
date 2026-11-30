@@ -8,7 +8,9 @@ struct ContentView: View {
 
     @State private var settings = AppSettings()
     @State private var viewModel: LibraryViewModel
+    @State private var queueViewModel = CompressionQueueViewModel()
     @State private var isInspectorPresented = true
+    @State private var isQueueBusyAlertPresented = false
 
     init() {
         let thumbs = ThumbnailService()
@@ -18,10 +20,10 @@ struct ContentView: View {
     }
 
     private var isBrowsingCategory: Bool {
-        if case .autoSelection = viewModel.sidebarSelection {
-            return false
+        if case .category = viewModel.sidebarSelection {
+            return true
         }
-        return true
+        return false
     }
 
     private var inspectorVisibilityBinding: Binding<Bool> {
@@ -50,6 +52,7 @@ struct ContentView: View {
             }
         }
         .task {
+            await queueViewModel.cleanupTempOnLaunch()
             viewModel.handleOnAppear()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -59,25 +62,33 @@ struct ContentView: View {
             ReviewSheetView(
                 session: session,
                 initialProfile: settings.compressionProfile,
+                photoConcurrency: $settings.photoConcurrency,
                 thumbnailService: thumbnailService
             ) { confirmedAssets, chosenProfile in
                 settings.compressionProfile = chosenProfile
-                viewModel.handleReviewConfirmed(assets: confirmedAssets, profile: chosenProfile)
+                if queueViewModel.isRunning {
+                    viewModel.activeReviewSession = nil
+                    isQueueBusyAlertPresented = true
+                } else {
+                    viewModel.activeReviewSession = nil
+                    viewModel.uncheck(assets: confirmedAssets)
+                    queueViewModel.startQueue(
+                        assets: confirmedAssets,
+                        profile: chosenProfile,
+                        photoConcurrency: settings.photoConcurrency
+                    )
+                    viewModel.sidebarSelection = .queue
+                }
             }
             .frame(minWidth: 760, minHeight: 540)
         }
         .alert(
-            "Revisione confermata",
-            isPresented: Binding(
-                get: { viewModel.lastConfirmedReviewNotice != nil },
-                set: { if !$0 { viewModel.lastConfirmedReviewNotice = nil } }
-            )
+            "Coda già in esecuzione",
+            isPresented: $isQueueBusyAlertPresented
         ) {
-            Button("OK", role: .cancel) {
-                viewModel.lastConfirmedReviewNotice = nil
-            }
+            Button("OK", role: .cancel) {}
         } message: {
-            Text(viewModel.lastConfirmedReviewNotice ?? "")
+            Text("Attendi il completamento o annulla la coda attiva prima di avviarne una nuova.")
         }
     }
 
@@ -100,6 +111,28 @@ struct ContentView: View {
                         .font(.body.weight(.medium))
                         .padding(.vertical, 2)
                         .tag(SidebarDestination.autoSelection)
+
+                    HStack(spacing: 6) {
+                        Label("Coda compressione", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.body.weight(.medium))
+                        Spacer()
+                        if queueViewModel.isRunning {
+                            ProgressView()
+                                .controlSize(.mini)
+                            Text("\(queueViewModel.completedCount)/\(queueViewModel.totalCount)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        } else if !queueViewModel.pendingDeletionIDs.isEmpty {
+                            Text(queueViewModel.pendingDeletionIDs.count.formatted())
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.orange, in: Capsule())
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .tag(SidebarDestination.queue)
                 }
             }
             .listStyle(.sidebar)
@@ -130,6 +163,14 @@ struct ContentView: View {
             switch viewModel.sidebarSelection {
             case .autoSelection:
                 AutoSelectionView(viewModel: viewModel, settings: settings)
+            case .queue:
+                QueueProgressView(
+                    queueViewModel: queueViewModel,
+                    thumbnailService: thumbnailService,
+                    onRescanLibrary: {
+                        viewModel.startScan()
+                    }
+                )
             case .category, .none:
                 MediaBrowserView(
                     viewModel: viewModel,
