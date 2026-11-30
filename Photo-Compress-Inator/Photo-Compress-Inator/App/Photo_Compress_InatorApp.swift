@@ -5,8 +5,8 @@ struct Photo_Compress_InatorApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .frame(minWidth: 840, minHeight: 520)
+                .frame(minWidth: 960, minHeight: 560)
         }
-        .defaultSize(width: 1100, height: 700)
+        .defaultSize(width: 1280, height: 740)
     }
 }
